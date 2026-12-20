@@ -1,8 +1,8 @@
 # Pirbaba Calculator
 
 A complex scientific + graphing calculator written in
-[Pirbaba](https://github.com/turjaun985123/pirbaba-lang), using the
-[pirbaba-gui](https://github.com/turjaun985123/pirbaba-gui) library.
+[Pirbaba](https://github.com/Pirbaba-lang/pirbaba-lang), using the
+[pirbaba-gui](https://github.com/Pirbaba-lang/pirbaba-gui) library.
 It is a dogfood project: real-world use that surfaces Pirbaba and
 pirbaba-gui problems, logged in `docs/PIRBABA_PROBLEMS.md`.
 
@@ -47,9 +47,9 @@ SQLite std module is not in the v0.11.0 release yet) and `pirbaba-gui`
 as a sibling checkout:
 
 ```bash
-git clone https://github.com/turjaun985123/pirbaba-lang
-git clone https://github.com/turjaun985123/pirbaba-gui
-git clone https://github.com/turjaun985123/pirbaba-calculator
+git clone https://github.com/Pirbaba-lang/pirbaba-lang
+git clone https://github.com/Pirbaba-lang/pirbaba-gui
+git clone https://github.com/Pirbaba-lang/pirbaba-calculator
 make -C pirbaba-lang compiler        # seed asm -> self-hosted pirbaba
 cd pirbaba-calculator
 ../pirbaba-lang/pirbaba build        # reads pirbaba.toml

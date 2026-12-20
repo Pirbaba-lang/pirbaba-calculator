@@ -3,24 +3,28 @@
 Dogfood log, 2026-12-20. Calculator problems (C) go to the Pirbaba
 creator; GUI problems (G) go to pirbaba-gui.
 
-## C1 — No math module in Pirbaba std
+## C1 — No math module in Pirbaba std — FIXED 2026-12-20
+
+Fixed in pirbaba-lang `4e5ef867`: std `math.prr` landed (suite 1445/1445). The calculator still carries its in-app math; switching to std math is a follow-up cleanup.
 
 `std` has no `sin/cos/exp/ln/pow/sqrt` for `f64`. The calculator
 implements its own math in `src/main.prr` (`m_sin`, `m_cos`, `m_exp`,
 `m_ln`, `m_pow`, `m_sqrt`, `m_atan`, `m_asin`, `m_fact`). A std math
 module would delete ~150 lines here and in every future consumer.
 
-## C2 — No string pop
+## C2 — No string pop — FIXED 2026-12-20
+
+Fixed in pirbaba-lang `4e5ef867`: string pop/truncate landed trilingually.
 
 Deleting the last character (DEL button) has no `string_pop`-style
 std helper; the app works around it by rebuilding/truncating manually.
 
-## C3 — f64 miscompile (creator fixing)
+## C3 — f64 miscompile — FIXED 2026-12-20
 
-An `f64` miscompile was hit while building the evaluator. Reported to
-the Pirbaba creator chat with the calculator as the repro; fix in
-progress there. The calculator's `--check` near-equality assertions
-are the regression net.
+An `f64` cast-clobber miscompile was hit while building the
+evaluator. Fixed in pirbaba-lang `4e5ef867` (suite 1445/1445,
+stage2==stage3), unreleased at time of writing. The calculator's
+`--check` near-equality assertions are the regression net.
 
 ## G1 — GUI window backend is X11 only
 
@@ -30,12 +34,14 @@ Linux/X11-only. Headless/CLI modes are platform-independent. The
 cross-platform target stays open until those backends land — not
 faked in the app.
 
-## G2 — DISPLAY parsing
+## G2 — $XAUTHORITY ignored — FIXED 2026-12-20
 
-pirbaba-gui reads the X auth cookie only from `~/.Xauthority` and
-ignores the `$XAUTHORITY` environment variable. Proven in CI run
+pirbaba-gui read the X auth cookie only from `~/.Xauthority` and
+ignored the `$XAUTHORITY` environment variable. Proven in CI run
 50622456334: under `xvfb-run -a` (which sets `XAUTHORITY` to a temp
-file) the window failed to open, exit 4 "no X11 display", while a
-manual auth-less `Xvfb :99` + `DISPLAY=:99` works. Reported to the
-pirbaba-gui chat; fix is to honour `$XAUTHORITY` before falling back
-to `~/.Xauthority`.
+file) the window failed to open, exit 4 "no X11 display".
+Fixed in pirbaba-gui `a96c6fe`: `$XAUTHORITY` wins when set and
+non-empty, `~/.Xauthority` is the fallback. Proof: pirbaba-gui
+tests 40/40, calculator under `xvfb-run -a --frames 5` exits 42,
+and calculator CI runs the window step under `xvfb-run` again as
+the regression net.

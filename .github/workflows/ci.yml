@@ -14,8 +14,8 @@ jobs:
       # Pirbaba compiler from pirbaba-lang main (seed asm -> stage1).
       - name: Clone pirbaba-lang and pirbaba-gui (siblings)
         run: |
-          git clone --depth 1 https://github.com/turjaun985123/pirbaba-lang.git
-          git clone --depth 1 https://github.com/turjaun985123/pirbaba-gui.git
+          git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-lang.git
+          git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-gui.git
           git -C pirbaba-lang log --oneline -1
           git -C pirbaba-gui log --oneline -1
       - name: Build Pirbaba compiler from main
@@ -54,12 +54,11 @@ jobs:
         working-directory: pirbaba-calculator
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
-          # Manual Xvfb without auth: xvfb-run sets XAUTHORITY, which
-          # pirbaba-gui ignores (problem G2) -- window open fails there.
-          Xvfb :99 -screen 0 1024x768x24 &
-          sleep 2
+          # xvfb-run sets XAUTHORITY to a temp file; pirbaba-gui now
+          # honours it (G2 fixed in pirbaba-gui a96c6fe), so this step
+          # is the regression proof -- it failed exit 4 before the fix.
           set +e
-          DISPLAY=:99 ./pirbaba-calculator --frames 5
+          xvfb-run -a ./pirbaba-calculator --frames 5
           code=$?
           set -e
           echo "frames exit=$code"
