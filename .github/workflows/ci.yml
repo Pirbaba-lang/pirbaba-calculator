@@ -54,8 +54,12 @@ jobs:
         working-directory: pirbaba-calculator
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          # Manual Xvfb without auth: xvfb-run sets XAUTHORITY, which
+          # pirbaba-gui ignores (problem G2) -- window open fails there.
+          Xvfb :99 -screen 0 1024x768x24 &
+          sleep 2
           set +e
-          xvfb-run -a ./pirbaba-calculator --frames 5
+          DISPLAY=:99 ./pirbaba-calculator --frames 5
           code=$?
           set -e
           echo "frames exit=$code"

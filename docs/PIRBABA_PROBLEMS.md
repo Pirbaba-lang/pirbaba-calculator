@@ -32,6 +32,10 @@ faked in the app.
 
 ## G2 — DISPLAY parsing
 
-pirbaba-gui's `DISPLAY` environment parsing is limited (reported to
-the pirbaba-gui chat). Unusual `DISPLAY` values may fail to open a
-window even when an X server is reachable.
+pirbaba-gui reads the X auth cookie only from `~/.Xauthority` and
+ignores the `$XAUTHORITY` environment variable. Proven in CI run
+50622456334: under `xvfb-run -a` (which sets `XAUTHORITY` to a temp
+file) the window failed to open, exit 4 "no X11 display", while a
+manual auth-less `Xvfb :99` + `DISPLAY=:99` works. Reported to the
+pirbaba-gui chat; fix is to honour `$XAUTHORITY` before falling back
+to `~/.Xauthority`.
