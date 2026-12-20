@@ -45,3 +45,29 @@ non-empty, `~/.Xauthority` is the fallback. Proof: pirbaba-gui
 tests 40/40, calculator under `xvfb-run -a --frames 5` exits 42,
 and calculator CI runs the window step under `xvfb-run` again as
 the regression net.
+
+## C4 — cast::<i64> does not truncate a call-derived f64 (open)
+
+Found 2026-12-20 when calculator CI went red at `--check` exit 12
+(`10%3` evaluated to 0) after pirbaba-lang `4e5ef867`. Minimal repro
+against pirbaba-lang main:
+
+```pirbaba
+use std;
+fn parse_num(x: f64) -> f64 { return x; }
+fn main() -> i64 {
+  let mut v: f64 = parse_num(10.0);
+  let d: f64 = parse_num(3.0);
+  let q: f64 = cast::<f64>(cast::<i64>(v / d));
+  println_i64(cast::<i64>(q * 1000.0));  // prints 3333, want 3000
+  v = v - q * d;
+  println_i64(cast::<i64>(v * 1000.0));  // prints 0, want 1000
+  return 42;
+}
+```
+
+With literal operands the cast truncates correctly; with operands
+returned from function calls it does not. `math_floor` (cast inside a
+function on its parameter) works, so the calculator's `%` now
+truncates via `math_floor`/`math_ceil` as a workaround. Sent to the
+Pirbaba creator chat for a compiler fix.

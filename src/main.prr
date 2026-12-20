@@ -356,7 +356,11 @@ fn parse_mul(s: &String) -> f64 {
     } else { if eat(s, 37) == 1 {
       let d: f64 = parse_unary_impl(s);
       if d == 0.0 { unsafe { ERR = 1; } return 0.0; }
-      let q: f64 = cast::<f64>(cast::<i64>(v / d));
+      // trunc via std math_floor/math_ceil: cast::<i64> on a
+      // call-derived f64 does not truncate (problem C4)
+      let ratio: f64 = v / d;
+      let mut q: f64 = math_floor(ratio);
+      if ratio < 0.0 { q = math_ceil(ratio); }
       v = v - q * d;
     } else {
       // implicit multiplication: 2pi, 2(3), 3sin(1)

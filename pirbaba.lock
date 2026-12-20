@@ -5,5 +5,5 @@ version = 1
 name = "gui"
 version = "0.4.0"
 source = "path:../pirbaba-gui"
-checksum = "sha256:f2759c175495f41159949a4d519f1eb989dfa5b46d4c53bda66dd198e857b5b4"
+checksum = "sha256:e387c9d30f16638302f11040bff484957840e63ec8f6fd953b6f6843f2cc91b4"
 dependencies = []
