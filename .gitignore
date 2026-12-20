@@ -1,0 +1,10 @@
+# build outputs
+/pirbaba-calculator
+.pirbaba-cache/
+.pirbaba-prebuilt-objs
+vendor/
+
+# runtime artifacts
+calculator-history.db
+calculator.png
+*.db

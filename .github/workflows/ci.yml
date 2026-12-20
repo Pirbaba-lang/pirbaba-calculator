@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  pirbaba-calculator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pirbaba-calculator
+      # SQLite std is not in the v0.11.0 release yet, so CI builds the
+      # Pirbaba compiler from pirbaba-lang main (seed asm -> stage1).
+      - name: Clone pirbaba-lang and pirbaba-gui (siblings)
+        run: |
+          git clone --depth 1 https://github.com/turjaun985123/pirbaba-lang.git
+          git clone --depth 1 https://github.com/turjaun985123/pirbaba-gui.git
+          git -C pirbaba-lang log --oneline -1
+          git -C pirbaba-gui log --oneline -1
+      - name: Build Pirbaba compiler from main
+        run: |
+          make -C pirbaba-lang compiler
+          ./pirbaba-lang/pirbaba version || ./pirbaba-lang/pirbaba -V || true
+      - name: Build pirbaba-calculator
+        working-directory: pirbaba-calculator
+        run: |
+          ../pirbaba-lang/pirbaba build
+          ls -l pirbaba-calculator
+      - name: Headless proof (--check must exit 42)
+        working-directory: pirbaba-calculator
+        run: |
+          set +e
+          ./pirbaba-calculator --check
+          code=$?
+          set -e
+          echo "check exit=$code"
+          test "$code" -eq 42
+      - name: Eval assertions
+        working-directory: pirbaba-calculator
+        run: |
+          test "$(./pirbaba-calculator --eval '2+3*4')" = "14"
+          test "$(./pirbaba-calculator --eval '(2+3)*4')" = "20"
+          test "$(./pirbaba-calculator --eval '2^10')" = "1024"
+          test "$(./pirbaba-calculator --eval 'sin(90)')" = "1"
+          test "$(./pirbaba-calculator --eval 'cos(60)')" = "0.5"
+          ./pirbaba-calculator --eval 'sqrt(144)'
+      - name: Backend probe + tree dump
+        working-directory: pirbaba-calculator
+        run: |
+          ./pirbaba-calculator --backend
+          ./pirbaba-calculator --tree | head -n 20
+      - name: Window run under Xvfb (--frames 5 must exit 42)
+        working-directory: pirbaba-calculator
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          set +e
+          xvfb-run -a ./pirbaba-calculator --frames 5
+          code=$?
+          set -e
+          echo "frames exit=$code"
+          test "$code" -eq 42

@@ -1,0 +1,923 @@
+use std;
+use gui;
+// Pirbaba Calculator: scientific + graphing + SQLite history.
+// Cross-platform intent: same Pirbaba source everywhere; today the
+// window backend is X11 (Linux), headless/CLI modes run anywhere the
+// compiler runs. Windows/macOS/Wayland windows wait on pirbaba-gui
+// backends (docs/PIRBABA_PROBLEMS.md G1) -- not faked here.
+//
+// Modes:
+//   pirbaba-calculator                 window (X11)
+//   pirbaba-calculator --check         headless proof, exit 42
+//   pirbaba-calculator --eval "2+3*4"  print result
+//   pirbaba-calculator --snap out.png  headless render
+//   pirbaba-calculator --tree          element tree dump
+//   pirbaba-calculator --backend       platform backend probe
+//   pirbaba-calculator --frames N      window, exit 42 after N polls
+//   --lang bn|banglish|en              UI language (1:1:1 surfaces)
+
+static mut POS: i64 = 0;
+static mut ERR: i64 = 0;
+static mut DEG: i64 = 1;
+static mut ANS_BITS: i64 = 0;
+static mut X_BITS: i64 = 0;
+
+// ---------- math (std has no math module yet: problem C1) ----------
+fn m_abs(x: f64) -> f64 { if x < 0.0 { return 0.0 - x; } return x; }
+fn m_sqrt(x: f64) -> f64 {
+  if x < 0.0 { unsafe { ERR = 1; } return 0.0; }
+  if x == 0.0 { return 0.0; }
+  let mut g: f64 = x;
+  if g < 1.0 { g = 1.0; }
+  let mut i: i64 = 0;
+  while i < 80 { g = 0.5 * (g + x / g); i = i + 1; }
+  return g;
+}
+fn m_exp(x: f64) -> f64 {
+  let mut k: i64 = 0;
+  let mut r: f64 = x;
+  while r > 0.5 { r = r - 0.6931471805599453; k = k + 1; }
+  while r < 0.0 - 0.5 { r = r + 0.6931471805599453; k = k - 1; }
+  let mut sum: f64 = 1.0;
+  let mut term: f64 = 1.0;
+  let mut i: i64 = 1;
+  while i <= 24 {
+    let den: f64 = cast::<f64>(i);
+    term = term * r / den;
+    sum = sum + term;
+    i = i + 1;
+  }
+  while k > 0 { sum = sum * 2.0; k = k - 1; }
+  while k < 0 { sum = sum / 2.0; k = k + 1; }
+  return sum;
+}
+fn m_ln(x: f64) -> f64 {
+  if x <= 0.0 { unsafe { ERR = 1; } return 0.0; }
+  let mut k: i64 = 0;
+  let mut r: f64 = x;
+  while r > 1.5 { r = r / 2.0; k = k + 1; }
+  while r < 0.75 { r = r * 2.0; k = k - 1; }
+  let t: f64 = (r - 1.0) / (r + 1.0);
+  let t2: f64 = t * t;
+  let mut sum: f64 = 0.0;
+  let mut term: f64 = t;
+  let mut i: i64 = 1;
+  while i <= 41 {
+    let den: f64 = cast::<f64>(i);
+    sum = sum + term / den;
+    term = term * t2;
+    i = i + 2;
+  }
+  let kf: f64 = cast::<f64>(k);
+  return 2.0 * sum + kf * 0.6931471805599453;
+}
+fn m_pow(x: f64, y: f64) -> f64 {
+  if y == 0.0 { return 1.0; }
+  // integer exponent path (negative base allowed)
+  let yi: i64 = cast::<i64>(y);
+  if cast::<f64>(yi) == y {
+    if yi >= 0 - 1000 { if yi <= 1000 {
+      let mut r: f64 = 1.0;
+      let mut n: i64 = yi;
+      let mut b: f64 = x;
+      if n < 0 { b = 1.0 / x; n = 0 - n; }
+      while n > 0 {
+        if n % 2 == 1 { r = r * b; }
+        b = b * b;
+        n = n / 2;
+      }
+      return r;
+    } }
+  }
+  if x < 0.0 { unsafe { ERR = 1; } return 0.0; }
+  if x == 0.0 { return 0.0; }
+  let lx: f64 = m_ln(x);
+  return m_exp(y * lx);
+}
+fn m_reduce(x: f64) -> f64 {
+  let mut r: f64 = x;
+  let two_pi: f64 = 6.283185307179586;
+  while r > 3.141592653589793 { r = r - two_pi; }
+  while r < 0.0 - 3.141592653589793 { r = r + two_pi; }
+  return r;
+}
+fn m_sin(x: f64) -> f64 {
+  let r: f64 = m_reduce(x);
+  let mut sum: f64 = r;
+  let mut term: f64 = r;
+  let mut i: i64 = 1;
+  while i <= 12 {
+    let den: f64 = cast::<f64>((2 * i) * (2 * i + 1));
+    term = 0.0 - term * r * r / den;
+    sum = sum + term;
+    i = i + 1;
+  }
+  return sum;
+}
+fn m_cos(x: f64) -> f64 {
+  let r: f64 = m_reduce(x);
+  let mut sum: f64 = 1.0;
+  let mut term: f64 = 1.0;
+  let mut i: i64 = 1;
+  while i <= 12 {
+    let den: f64 = cast::<f64>((2 * i - 1) * (2 * i));
+    term = 0.0 - term * r * r / den;
+    sum = sum + term;
+    i = i + 1;
+  }
+  return sum;
+}
+fn m_atan(x: f64) -> f64 {
+  if x > 1.0 { let a: f64 = m_atan(1.0 / x); return 1.5707963267948966 - a; }
+  if x < 0.0 - 1.0 { let a: f64 = m_atan(1.0 / x); return 0.0 - 1.5707963267948966 - a; }
+  let sq: f64 = m_sqrt(1.0 + x * x);
+  let t: f64 = x / (1.0 + sq);
+  let t2: f64 = t * t;
+  let mut sum: f64 = 0.0;
+  let mut term: f64 = t;
+  let mut i: i64 = 1;
+  while i <= 31 {
+    let den: f64 = cast::<f64>(i);
+    if (i / 2) % 2 == 0 { sum = sum + term / den; }
+    if (i / 2) % 2 == 1 { sum = sum - term / den; }
+    term = term * t2;
+    i = i + 2;
+  }
+  return 2.0 * sum;
+}
+fn m_asin(x: f64) -> f64 {
+  if x > 1.0 { unsafe { ERR = 1; } return 0.0; }
+  if x < 0.0 - 1.0 { unsafe { ERR = 1; } return 0.0; }
+  if x == 1.0 { return 1.5707963267948966; }
+  if x == 0.0 - 1.0 { return 0.0 - 1.5707963267948966; }
+  let sq: f64 = m_sqrt(1.0 - x * x);
+  return m_atan(x / sq);
+}
+fn m_fact(x: f64) -> f64 {
+  let n: i64 = cast::<i64>(x);
+  if cast::<f64>(n) != x { unsafe { ERR = 1; } return 0.0; }
+  if n < 0 { unsafe { ERR = 1; } return 0.0; }
+  if n > 170 { unsafe { ERR = 1; } return 0.0; }
+  let mut r: f64 = 1.0;
+  let mut i: i64 = 2;
+  while i <= n { let fi: f64 = cast::<f64>(i); r = r * fi; i = i + 1; }
+  return r;
+}
+fn to_rad(x: f64) -> f64 {
+  let mut d: i64 = 1;
+  unsafe { d = DEG; }
+  if d == 1 { return x * 3.141592653589793 / 180.0; }
+  return x;
+}
+fn from_rad(x: f64) -> f64 {
+  let mut d: i64 = 1;
+  unsafe { d = DEG; }
+  if d == 1 { return x * 180.0 / 3.141592653589793; }
+  return x;
+}
+
+// ---------- expression parser ----------
+fn peek(s: &String) -> i64 {
+  let mut p: i64 = 0;
+  unsafe { p = POS; }
+  return string_byte_at(s, p);
+}
+fn skip_ws(s: &String) -> i64 {
+  let mut p: i64 = 0;
+  unsafe { p = POS; }
+  while string_byte_at(s, p) == 32 { p = p + 1; }
+  unsafe { POS = p; }
+  return p;
+}
+fn eat(s: &String, c: i64) -> i64 {
+  let a: i64 = skip_ws(s);
+  if peek(s) == c {
+    unsafe { POS = POS + 1; }
+    return 1;
+  }
+  return 0;
+}
+fn starts_word(s: &String, w: &str) -> i64 {
+  let a: i64 = skip_ws(s);
+  let mut p: i64 = 0;
+  unsafe { p = POS; }
+  let mut i: i64 = 0;
+  while i < w.len() {
+    let mut wb: i64 = 0;
+    unsafe { wb = load8(str_ptr(w), i); }
+    if string_byte_at(s, p + i) != wb { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+fn eat_word(s: &String, w: &str) -> i64 {
+  if starts_word(s, w) == 1 {
+    unsafe { POS = POS + w.len(); }
+    return 1;
+  }
+  return 0;
+}
+decl fn parse_expr(s: &String) -> f64;
+fn apply_fn(name: i64, v: f64) -> f64 {
+  if name == 1 { let rad: f64 = to_rad(v); return m_sin(rad); }
+  if name == 2 { let rad: f64 = to_rad(v); return m_cos(rad); }
+  if name == 3 {
+    let rad0: f64 = to_rad(v);
+    let c: f64 = m_cos(rad0);
+    if m_abs(c) < 0.000000000001 { unsafe { ERR = 1; } return 0.0; }
+    let rad: f64 = to_rad(v);
+    let sv: f64 = m_sin(rad);
+    return sv / c;
+  }
+  if name == 4 { let a: f64 = m_asin(v); return from_rad(a); }
+  if name == 5 { let a: f64 = m_asin(v); return from_rad(1.5707963267948966 - a); }
+  if name == 6 { let a: f64 = m_atan(v); return from_rad(a); }
+  if name == 7 { return m_ln(v); }
+  if name == 8 { let lv: f64 = m_ln(v); return lv / 2.302585092994046; }
+  if name == 9 { return m_exp(v); }
+  if name == 10 { return m_sqrt(v); }
+  if name == 11 { return m_abs(v); }
+  return v;
+}
+fn parse_atom(s: &String) -> f64 {
+  let a: i64 = skip_ws(s);
+  let c: i64 = peek(s);
+  if c == 40 {
+    unsafe { POS = POS + 1; }
+    let v: f64 = parse_expr(s);
+    if eat(s, 41) == 0 { unsafe { ERR = 1; } }
+    return v;
+  }
+  if c >= 48 { if c <= 57 {
+    let mut v: f64 = 0.0;
+    let mut go: i64 = 1;
+    while go == 1 {
+      let d: i64 = peek(s);
+      if d >= 48 { if d <= 57 {
+        let df: f64 = cast::<f64>(d - 48);
+        v = v * 10.0 + df;
+        unsafe { POS = POS + 1; }
+      } else { go = 0; } } else { go = 0; }
+    }
+    if peek(s) == 46 {
+      unsafe { POS = POS + 1; }
+      let mut scale: f64 = 0.1;
+      let mut go2: i64 = 1;
+      while go2 == 1 {
+        let d: i64 = peek(s);
+        if d >= 48 { if d <= 57 {
+          let df: f64 = cast::<f64>(d - 48);
+          v = v + df * scale;
+          scale = scale / 10.0;
+          unsafe { POS = POS + 1; }
+        } else { go2 = 0; } } else { go2 = 0; }
+      }
+    }
+    return v;
+  } }
+  if c == 46 {
+    unsafe { POS = POS + 1; }
+    let mut v: f64 = 0.0;
+    let mut scale: f64 = 0.1;
+    let mut go: i64 = 1;
+    while go == 1 {
+      let d: i64 = peek(s);
+      if d >= 48 { if d <= 57 {
+        let df: f64 = cast::<f64>(d - 48);
+        v = v + df * scale;
+        scale = scale / 10.0;
+        unsafe { POS = POS + 1; }
+      } else { go = 0; } } else { go = 0; }
+    }
+    return v;
+  }
+  // functions, longest first
+  let mut fname: i64 = 0;
+  if eat_word(s, "asin") == 1 { fname = 4; }
+  if fname == 0 { if eat_word(s, "acos") == 1 { fname = 5; } }
+  if fname == 0 { if eat_word(s, "atan") == 1 { fname = 6; } }
+  if fname == 0 { if eat_word(s, "sqrt") == 1 { fname = 10; } }
+  if fname == 0 { if eat_word(s, "sin") == 1 { fname = 1; } }
+  if fname == 0 { if eat_word(s, "cos") == 1 { fname = 2; } }
+  if fname == 0 { if eat_word(s, "tan") == 1 { fname = 3; } }
+  if fname == 0 { if eat_word(s, "log") == 1 { fname = 8; } }
+  if fname == 0 { if eat_word(s, "exp") == 1 { fname = 9; } }
+  if fname == 0 { if eat_word(s, "abs") == 1 { fname = 11; } }
+  if fname == 0 { if eat_word(s, "ln") == 1 { fname = 7; } }
+  if fname != 0 {
+    if eat(s, 40) == 0 { unsafe { ERR = 1; } return 0.0; }
+    let v: f64 = parse_expr(s);
+    if eat(s, 41) == 0 { unsafe { ERR = 1; } }
+    return apply_fn(fname, v);
+  }
+  if eat_word(s, "ans") == 1 {
+    let mut bits: i64 = 0;
+    unsafe { bits = ANS_BITS; }
+    return bits_f64(bits);
+  }
+  if eat_word(s, "pi") == 1 { return 3.141592653589793; }
+  if c == 120 {
+    unsafe { POS = POS + 1; }
+    let mut bits: i64 = 0;
+    unsafe { bits = X_BITS; }
+    return bits_f64(bits);
+  }
+  if c == 101 {
+    unsafe { POS = POS + 1; }
+    return 2.718281828459045;
+  }
+  unsafe { ERR = 1; }
+  return 0.0;
+}
+decl fn parse_unary_impl(s: &String) -> f64;
+fn parse_power(s: &String) -> f64 {
+  let mut v: f64 = parse_atom(s);
+  while eat(s, 33) == 1 { v = m_fact(v); }
+  if eat(s, 94) == 1 {
+    let e: f64 = parse_unary_impl(s);
+    return m_pow(v, e);
+  }
+  return v;
+}
+fn parse_unary_impl(s: &String) -> f64 {
+  if eat(s, 45) == 1 { let v: f64 = parse_unary_impl(s); return 0.0 - v; }
+  if eat(s, 43) == 1 { return parse_unary_impl(s); }
+  return parse_power(s);
+}
+fn parse_mul(s: &String) -> f64 {
+  let mut v: f64 = parse_unary_impl(s);
+  let mut go: i64 = 1;
+  while go == 1 {
+    if eat(s, 42) == 1 { v = v * parse_unary_impl(s); }
+    else { if eat(s, 47) == 1 {
+      let d: f64 = parse_unary_impl(s);
+      if d == 0.0 { unsafe { ERR = 1; } return 0.0; }
+      v = v / d;
+    } else { if eat(s, 37) == 1 {
+      let d: f64 = parse_unary_impl(s);
+      if d == 0.0 { unsafe { ERR = 1; } return 0.0; }
+      let q: f64 = cast::<f64>(cast::<i64>(v / d));
+      v = v - q * d;
+    } else {
+      // implicit multiplication: 2pi, 2(3), 3sin(1)
+      let a: i64 = skip_ws(s);
+      let c: i64 = peek(s);
+      let mut implicit: i64 = 0;
+      if c == 40 { implicit = 1; }
+      if c >= 97 { if c <= 122 { implicit = 1; } }
+      if implicit == 1 { v = v * parse_unary_impl(s); }
+      if implicit == 0 { go = 0; }
+    } } }
+  }
+  return v;
+}
+fn parse_expr(s: &String) -> f64 {
+  let mut v: f64 = parse_mul(s);
+  let mut go: i64 = 1;
+  while go == 1 {
+    if eat(s, 43) == 1 { v = v + parse_mul(s); }
+    else { if eat(s, 45) == 1 { v = v - parse_mul(s); }
+    else { go = 0; } }
+  }
+  return v;
+}
+fn evaluate(s: &String) -> f64 {
+  unsafe { POS = 0; ERR = 0; }
+  if string_len(s) == 0 { unsafe { ERR = 1; } return 0.0; }
+  let v: f64 = parse_expr(s);
+  let a: i64 = skip_ws(s);
+  let mut p: i64 = 0;
+  unsafe { p = POS; }
+  if p < string_len(s) { unsafe { ERR = 1; } }
+  return v;
+}
+fn eval_str(t: &str) -> f64 {
+  let mut s: String = string_new();
+  let a: i64 = string_init(&mut s);
+  let b: bool = string_push_str(&mut s, t);
+  let v: f64 = evaluate(&s);
+  return v;
+}
+fn has_err() -> i64 { let mut e: i64 = 0; unsafe { e = ERR; } return e; }
+
+// ---------- formatting ----------
+decl fn fmt_f64_plain_impl(out: &mut String, x: f64) -> i64;
+decl fn fmt_i64_impl(out: &mut String, v: i64) -> i64;
+fn fmt_f64(out: &mut String, v: f64) -> i64 {
+  let c: i64 = string_clear(out);
+  let mut e: i64 = has_err();
+  if e == 1 { let b: bool = string_push_str(out, "Error"); return 0; }
+  if v != v { let b: bool = string_push_str(out, "Error"); return 0; }
+  let mut x: f64 = v;
+  if x < 0.0 { let b: bool = string_push_byte(out, 45); x = 0.0 - x; }
+  if x >= 1000000000000000.0 {
+    // scientific-ish: mantissa e exp
+    let mut exp: i64 = 0;
+    while x >= 10.0 { x = x / 10.0; exp = exp + 1; }
+    let r: i64 = fmt_f64_plain_impl(out, x);
+    let b: bool = string_push_byte(out, 101);
+    let r2: i64 = fmt_i64_impl(out, exp);
+    return 1;
+  }
+  if x > 0.0 { if x < 0.000001 {
+    let mut exp: i64 = 0;
+    while x < 1.0 { x = x * 10.0; exp = exp - 1; }
+    let r: i64 = fmt_f64_plain_impl(out, x);
+    let b: bool = string_push_byte(out, 101);
+    let r2: i64 = fmt_i64_impl(out, exp);
+    return 1;
+  } }
+  return fmt_f64_plain_impl(out, x);
+}
+fn fmt_i64_impl(out: &mut String, v: i64) -> i64 {
+  let mut n: i64 = v;
+  if n < 0 { let b: bool = string_push_byte(out, 45); n = 0 - n; }
+  if n == 0 { let b: bool = string_push_byte(out, 48); return 1; }
+  let mut digits: [i64; 24] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+  let mut cnt: i64 = 0;
+  while n > 0 { digits[cnt] = n % 10; cnt = cnt + 1; n = n / 10; }
+  let mut i: i64 = cnt - 1;
+  while i >= 0 {
+    let b: bool = string_push_byte(out, 48 + digits[i]);
+    i = i - 1;
+  }
+  return 1;
+}
+fn fmt_f64_plain_impl(out: &mut String, x: f64) -> i64 {
+  let mut ip: i64 = cast::<i64>(x);
+  let ipf: f64 = cast::<f64>(ip);
+  let mut frac: f64 = x - ipf;
+  // round to 10 decimal places
+  let scaled: f64 = frac * 10000000000.0 + 0.5;
+  let mut fint: i64 = cast::<i64>(scaled);
+  if fint >= 10000000000 { fint = fint - 10000000000; ip = ip + 1; }
+  let r: i64 = fmt_i64_impl(out, ip);
+  if fint == 0 { return 1; }
+  let b: bool = string_push_byte(out, 46);
+  let mut digits: [i64; 10] = [0,0,0,0,0,0,0,0,0,0];
+  let mut n: i64 = fint;
+  let mut i: i64 = 9;
+  while i >= 0 { digits[i] = n % 10; n = n / 10; i = i - 1; }
+  let mut last: i64 = 9;
+  while digits[last] == 0 { last = last - 1; }
+  let mut j: i64 = 0;
+  while j <= last {
+    let bb: bool = string_push_byte(out, 48 + digits[j]);
+    j = j + 1;
+  }
+  return 1;
+}
+
+// ---------- history (SQLite) ----------
+fn history_save(expr: &String, result: &String) -> i64 {
+  let mut db: SqliteDb = sqlite_new();
+  let r: Result<i64, i64> = sqlite_open(&mut db, "calculator-history.db");
+  let c: Result<i64, i64> = sqlite_exec(&mut db,
+    "CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, expr TEXT, result TEXT)");
+  let mut sql: String = string_new();
+  let a: i64 = string_init(&mut sql);
+  let b: bool = string_push_str(&mut sql, "INSERT INTO history (expr, result) VALUES ('");
+  let b2: bool = string_append_range(&mut sql, expr, 0, string_len(expr));
+  let b3: bool = string_push_str(&mut sql, "', '");
+  let b4: bool = string_append_range(&mut sql, result, 0, string_len(result));
+  let b5: bool = string_push_str(&mut sql, "')");
+  let ins: Result<i64, i64> = sqlite_exec_string(&mut db, &sql);
+  let mut rows: SqliteRows = sqlite_rows_new();
+  let q: Result<i64, i64> = sqlite_query(&mut db,
+    "SELECT COUNT(*) FROM history", &mut rows);
+  let mut count: i64 = 0;
+  let oc: Option<i64> = sqlite_rows_int(&rows, 0, 0);
+  match oc { Some(v) => { count = v; } None => { count = 0; } }
+  let closed: i64 = sqlite_close(&mut db);
+  return count;
+}
+fn history_test() -> i64 {
+  let mut db: SqliteDb = sqlite_new();
+  let r: Result<i64, i64> = sqlite_open(&mut db, ":memory:");
+  let c: Result<i64, i64> = sqlite_exec(&mut db,
+    "CREATE TABLE history (id INTEGER PRIMARY KEY, expr TEXT, result TEXT)");
+  let i1: Result<i64, i64> = sqlite_exec(&mut db,
+    "INSERT INTO history (expr, result) VALUES ('2+3', '5')");
+  let i2: Result<i64, i64> = sqlite_exec(&mut db,
+    "INSERT INTO history (expr, result) VALUES ('sin(90)', '1')");
+  let mut rows: SqliteRows = sqlite_rows_new();
+  let q: Result<i64, i64> = sqlite_query(&mut db,
+    "SELECT expr FROM history ORDER BY id DESC LIMIT 1", &mut rows);
+  let mut out: String = string_new();
+  let a: i64 = string_init(&mut out);
+  let ok: bool = sqlite_rows_text(&rows, 0, 0, &mut out);
+  let closed: i64 = sqlite_close(&mut db);
+  if string_eq_str(&out, "sin(90)") { return 1; }
+  return 0;
+}
+
+// ---------- view ----------
+fn add_btn(row: &El, label: &str, action: i64, th: &Theme, accent: i64) -> i64 {
+  let btn: El = el_button(label);
+  let a: i64 = el_size(&btn, 96, 48);
+  let b: i64 = el_on_press(&btn, action);
+  let c: i64 = el_radius(&btn, 8);
+  let mut fill: i64 = th.panel;
+  if accent == 1 { fill = th.accent; }
+  let d: i64 = el_fill(&btn, fill);
+  let e: i64 = el_color(&btn, th.fg);
+  let f: i64 = el_border(&btn, th.border);
+  let g: i64 = el_label(&btn, label);
+  let h: i64 = el_child(row, &btn);
+  return h;
+}
+fn btn_row(labels: i64, actions: i64, th: &Theme) -> El {
+  // labels/actions encoded by caller through add_btn directly;
+  // this helper only makes the row container.
+  let row: El = view_row();
+  let a: i64 = el_gap(&row, 8);
+  return row;
+}
+fn view(expr: &String, result: &String, lang: i64, deg: i64) -> El {
+  let th: Theme = theme_dark();
+  let mut title_text: &str = "Pirbaba Calculator";
+  if lang == 1 { title_text = "পিরবাবা ক্যালকুলেটর"; }
+  if lang == 2 { title_text = "Pirbaba Calculator"; }
+  let title: El = el_text(title_text);
+  let t1: i64 = el_key(&title, "title");
+  let t2: i64 = el_font_scale(&title, 2);
+  let t3: i64 = el_color(&title, th.fg);
+  let disp: El = el_text(string_as_str(expr));
+  let d1: i64 = el_key(&disp, "display");
+  let d2: i64 = el_font_scale(&disp, 2);
+  let d3: i64 = el_color(&disp, th.fg);
+  let d4: i64 = el_fill(&disp, th.panel);
+  let d5: i64 = el_size(&disp, 856, 44);
+  let res: El = el_text(string_as_str(result));
+  let r1: i64 = el_key(&res, "result");
+  let r2: i64 = el_font_scale(&res, 2);
+  let r3: i64 = el_color(&res, th.accent);
+  let r4: i64 = el_size(&res, 856, 40);
+  let mut mode_text: &str = "DEG  sin/cos/tan  graph: y = expr(x)";
+  if deg == 0 { mode_text = "RAD  sin/cos/tan  graph: y = expr(x)"; }
+  if lang == 1 { mode_text = "ডিগ্রি/রেডিয়ান  গ্রাফ: y = expr(x)"; }
+  let mode: El = el_text(mode_text);
+  let m1: i64 = el_color(&mode, th.muted);
+  let graph: El = el_box();
+  let g1: i64 = el_key(&graph, "graph");
+  let g2: i64 = el_size(&graph, 856, 170);
+  let g3: i64 = el_fill(&graph, th.panel);
+  let g4: i64 = el_border(&graph, th.border);
+  let g5: i64 = el_radius(&graph, 8);
+
+  let row1: El = btn_row(0, 0, &th);
+  let a1: i64 = add_btn(&row1, "sin", 101, &th, 0);
+  let a2: i64 = add_btn(&row1, "cos", 102, &th, 0);
+  let a3: i64 = add_btn(&row1, "tan", 103, &th, 0);
+  let a4: i64 = add_btn(&row1, "ln", 104, &th, 0);
+  let a5: i64 = add_btn(&row1, "log", 105, &th, 0);
+  let a6: i64 = add_btn(&row1, "sqrt", 106, &th, 0);
+  let a7: i64 = add_btn(&row1, "DEG", 120, &th, 0);
+  let a8: i64 = add_btn(&row1, "C", 121, &th, 1);
+
+  let row2: El = btn_row(0, 0, &th);
+  let b1: i64 = add_btn(&row2, "asin", 107, &th, 0);
+  let b2: i64 = add_btn(&row2, "acos", 108, &th, 0);
+  let b3: i64 = add_btn(&row2, "atan", 109, &th, 0);
+  let b4: i64 = add_btn(&row2, "exp", 110, &th, 0);
+  let b5: i64 = add_btn(&row2, "pi", 111, &th, 0);
+  let b6: i64 = add_btn(&row2, "e", 112, &th, 0);
+  let b7: i64 = add_btn(&row2, "x", 113, &th, 0);
+  let b8: i64 = add_btn(&row2, "DEL", 122, &th, 1);
+
+  let row3: El = btn_row(0, 0, &th);
+  let c1: i64 = add_btn(&row3, "7", 55, &th, 0);
+  let c2: i64 = add_btn(&row3, "8", 56, &th, 0);
+  let c3: i64 = add_btn(&row3, "9", 57, &th, 0);
+  let c4: i64 = add_btn(&row3, "/", 47, &th, 0);
+  let c5: i64 = add_btn(&row3, "(", 40, &th, 0);
+  let c6: i64 = add_btn(&row3, ")", 41, &th, 0);
+  let c7: i64 = add_btn(&row3, "^", 94, &th, 0);
+  let c8: i64 = add_btn(&row3, "!", 33, &th, 0);
+
+  let row4: El = btn_row(0, 0, &th);
+  let e1: i64 = add_btn(&row4, "4", 52, &th, 0);
+  let e2: i64 = add_btn(&row4, "5", 53, &th, 0);
+  let e3: i64 = add_btn(&row4, "6", 54, &th, 0);
+  let e4: i64 = add_btn(&row4, "*", 42, &th, 0);
+  let e5: i64 = add_btn(&row4, "%", 37, &th, 0);
+  let e6: i64 = add_btn(&row4, "ans", 114, &th, 0);
+  let e7: i64 = add_btn(&row4, "abs", 115, &th, 0);
+  let e8: i64 = add_btn(&row4, "=", 61, &th, 1);
+
+  let row5: El = btn_row(0, 0, &th);
+  let f1: i64 = add_btn(&row5, "1", 49, &th, 0);
+  let f2: i64 = add_btn(&row5, "2", 50, &th, 0);
+  let f3: i64 = add_btn(&row5, "3", 51, &th, 0);
+  let f4: i64 = add_btn(&row5, "-", 45, &th, 0);
+  let f5: i64 = add_btn(&row5, "0", 48, &th, 0);
+  let f6: i64 = add_btn(&row5, ".", 46, &th, 0);
+  let f7: i64 = add_btn(&row5, "+", 43, &th, 0);
+  let f8: i64 = add_btn(&row5, "HIST", 123, &th, 0);
+
+  let root: El = view_col();
+  let k1: i64 = el_key(&root, "root");
+  let k2: i64 = el_full(&root);
+  let k3: i64 = el_gap(&root, 8);
+  let k4: i64 = el_padding(&root, 16);
+  let k5: i64 = el_fill(&root, th.bg);
+  let k6: i64 = el_child(&root, &title);
+  let k7: i64 = el_child(&root, &disp);
+  let k8: i64 = el_child(&root, &res);
+  let k9: i64 = el_child(&root, &mode);
+  let k10: i64 = el_child(&root, &graph);
+  let k11: i64 = el_child(&root, &row1);
+  let k12: i64 = el_child(&root, &row2);
+  let k13: i64 = el_child(&root, &row3);
+  let k14: i64 = el_child(&root, &row4);
+  let k15: i64 = el_child(&root, &row5);
+  return root;
+}
+fn paint_graph(cv: &Canvas, expr: &String) -> i64 {
+  // graph box approx: x 16..872, y 190..360 in 920x680 window
+  let th: Theme = theme_dark();
+  let gx: i64 = 16;
+  let gy: i64 = 196;
+  let gw: i64 = 856;
+  let gh: i64 = 170;
+  let bg: i64 = canvas_rect(cv, gx, gy, gw, gh, th.panel);
+  let ax: i64 = canvas_line(cv, gx, gy + gh / 2, gx + gw, gy + gh / 2, th.border);
+  let ay: i64 = canvas_line(cv, gx + gw / 2, gy, gx + gw / 2, gy + gh, th.border);
+  let mut prev_x: i64 = 0 - 1;
+  let mut prev_y: i64 = 0;
+  let mut plotted: i64 = 0;
+  let mut i: i64 = 0;
+  while i <= 200 {
+    let fi: f64 = cast::<f64>(i);
+    let xv: f64 = 0.0 - 10.0 + fi * 0.1;
+    unsafe { X_BITS = f64_bits(xv); }
+    let yv: f64 = evaluate(expr);
+    if has_err() == 0 {
+      if yv > 0.0 - 10.0 { if yv < 10.0 {
+        let px: i64 = gx + i * gw / 200;
+        let ghf: f64 = cast::<f64>(gh);
+        let py: i64 = gy + gh / 2 - cast::<i64>(yv * ghf / 20.0);
+        if prev_x >= 0 {
+          let ln: i64 = canvas_line(cv, prev_x, prev_y, px, py, th.accent);
+          plotted = plotted + 1;
+        }
+        prev_x = px;
+        prev_y = py;
+      } }
+    }
+    if has_err() == 1 { prev_x = 0 - 1; }
+    i = i + 1;
+  }
+  return plotted;
+}
+fn apply_action(action: i64, expr: &mut String, result: &mut String) -> i64 {
+  if action >= 32 { if action <= 126 {
+    let b: bool = string_push_byte(expr, action);
+    return 1;
+  } }
+  if action == 101 { let b: bool = string_push_str(expr, "sin("); return 1; }
+  if action == 102 { let b: bool = string_push_str(expr, "cos("); return 1; }
+  if action == 103 { let b: bool = string_push_str(expr, "tan("); return 1; }
+  if action == 104 { let b: bool = string_push_str(expr, "ln("); return 1; }
+  if action == 105 { let b: bool = string_push_str(expr, "log("); return 1; }
+  if action == 106 { let b: bool = string_push_str(expr, "sqrt("); return 1; }
+  if action == 107 { let b: bool = string_push_str(expr, "asin("); return 1; }
+  if action == 108 { let b: bool = string_push_str(expr, "acos("); return 1; }
+  if action == 109 { let b: bool = string_push_str(expr, "atan("); return 1; }
+  if action == 110 { let b: bool = string_push_str(expr, "exp("); return 1; }
+  if action == 111 { let b: bool = string_push_str(expr, "pi"); return 1; }
+  if action == 112 { let b: bool = string_push_byte(expr, 101); return 1; }
+  if action == 113 { let b: bool = string_push_byte(expr, 120); return 1; }
+  if action == 114 { let b: bool = string_push_str(expr, "ans"); return 1; }
+  if action == 115 { let b: bool = string_push_str(expr, "abs("); return 1; }
+  if action == 120 {
+    let mut d: i64 = 1;
+    unsafe { d = DEG; DEG = 1 - d; }
+    return 2;
+  }
+  if action == 121 {
+    let a: i64 = string_clear(expr);
+    let b: i64 = string_clear(result);
+    let c: bool = string_push_str(result, "0");
+    return 1;
+  }
+  if action == 122 {
+    if string_len(expr) > 0 {
+      // no pop API in std (problem C2): rebuild without last byte
+      let mut tmp: String = string_new();
+      let a: i64 = string_init(&mut tmp);
+      let b: bool = string_append_range(&mut tmp, expr, 0, string_len(expr) - 1);
+      let c: i64 = string_clear(expr);
+      let d: bool = string_append_range(expr, &tmp, 0, string_len(&tmp));
+    }
+    return 1;
+  }
+  if action == 123 {
+    let cnt: i64 = history_save(expr, result);
+    let a: i64 = string_clear(result);
+    let b: bool = string_push_str(result, "history rows: ");
+    let c: i64 = fmt_i64_impl(result, cnt);
+    return 1;
+  }
+  return 0;
+}
+fn do_equals(expr: &mut String, result: &mut String) -> i64 {
+  unsafe { X_BITS = 0; }
+  let v: f64 = evaluate(expr);
+  let f: i64 = fmt_f64(result, v);
+  if has_err() == 0 {
+    unsafe { ANS_BITS = f64_bits(v); }
+    let cnt: i64 = history_save(expr, result);
+  }
+  return f;
+}
+fn near(a: f64, b: f64) -> i64 {
+  if m_abs(a - b) < 0.000001 { return 1; }
+  return 0;
+}
+fn arg_string(idx: i64, out: &mut String) -> i64 {
+  let ok: bool = arg_copy(idx, out);
+  return string_len(out);
+}
+fn main() -> i64 {
+  let mut lang: i64 = 0;
+  let mut mode: i64 = 0;
+  let mut frames: i64 = 0 - 1;
+  let mut expr: String = string_new();
+  let ei: i64 = string_init(&mut expr);
+  let eb: bool = string_push_str(&mut expr, "sin(x)");
+  let mut result: String = string_new();
+  let ri: i64 = string_init(&mut result);
+  let rb: bool = string_push_str(&mut result, "0");
+  let mut i: i64 = 1;
+  while i < args_count() {
+    if arg_eq(i, "--check") { mode = 1; }
+    if arg_eq(i, "--eval") { mode = 2; }
+    if arg_eq(i, "--snap") { mode = 3; }
+    if arg_eq(i, "--tree") { mode = 4; }
+    if arg_eq(i, "--backend") { mode = 5; }
+    if arg_eq(i, "--lang") {
+      if arg_eq(i + 1, "bn") { lang = 1; }
+      if arg_eq(i + 1, "banglish") { lang = 2; }
+    }
+    if arg_eq(i, "--frames") {
+      let mut fs: String = string_new();
+      let fi: i64 = string_init(&mut fs);
+      let fl: i64 = arg_string(i + 1, &mut fs);
+      let mut j: i64 = 0;
+      frames = 0;
+      while j < string_len(&fs) {
+        let b: i64 = string_byte_at(&fs, j);
+        if b >= 48 { if b <= 57 { frames = frames * 10 + (b - 48); } }
+        j = j + 1;
+      }
+    }
+    i = i + 1;
+  }
+  if mode == 5 {
+    print("gui_backend="); println_i64(gui_backend());
+    println("window: X11 today; Wayland/Windows/macOS pending pirbaba-gui");
+    println("headless/CLI: any platform with Pirbaba compiler");
+    return 0;
+  }
+  if mode == 2 {
+    let mut s: String = string_new();
+    let a: i64 = string_init(&mut s);
+    let n: i64 = arg_string(2, &mut s);
+    if n == 0 { eprintln("usage: --eval EXPR"); return 2; }
+    let v: f64 = evaluate(&s);
+    let mut out: String = string_new();
+    let b: i64 = string_init(&mut out);
+    let f: i64 = fmt_f64(&mut out, v);
+    let p: i64 = println_string(&out);
+    if has_err() == 1 { return 1; }
+    return 0;
+  }
+  let mut rt: ViewRuntime = runtime_new();
+  if mode == 4 {
+    let root: El = view(&expr, &result, lang, 1);
+    let fr: i64 = runtime_frame(&mut rt, &root, 920, 680, 16);
+    let mut tree: String = string_new();
+    let ti: i64 = string_init(&mut tree);
+    let tc: i64 = view_tree(&root, &mut tree);
+    let pr: i64 = print_string(&tree);
+    return 0;
+  }
+  if mode == 3 {
+    let root: El = view(&expr, &result, lang, 1);
+    let fr: i64 = runtime_frame(&mut rt, &root, 920, 680, 16);
+    let mut cv: Canvas = canvas_new(920, 680);
+    let pa: i64 = runtime_paint(&rt, &root, &cv);
+    let plotted: i64 = paint_graph(&cv, &expr);
+    let mut path: String = string_new();
+    let pi: i64 = string_init(&mut path);
+    let pl: i64 = arg_string(2, &mut path);
+    let mut saved: i64 = 0;
+    if pl > 0 { saved = canvas_save_png_string(&cv, &path); }
+    if pl == 0 { saved = canvas_save_png(&cv, "calculator.png"); }
+    println("snap saved");
+    return 1 - saved;
+  }
+  if mode == 1 {
+    // evaluator proof
+    if near(eval_str("2+3*4"), 14.0) == 0 { return 1; }
+    if near(eval_str("(2+3)*4"), 20.0) == 0 { return 2; }
+    if near(eval_str("2^10"), 1024.0) == 0 { return 3; }
+    if near(eval_str("sin(90)"), 1.0) == 0 { return 4; }
+    if near(eval_str("cos(60)"), 0.5) == 0 { return 5; }
+    if near(eval_str("sqrt(144)"), 12.0) == 0 { return 6; }
+    if near(eval_str("log(1000)"), 3.0) == 0 { return 7; }
+    if near(eval_str("ln(e)"), 1.0) == 0 { return 8; }
+    if near(eval_str("5!"), 120.0) == 0 { return 9; }
+    if near(eval_str("2pi"), 6.283185307179586) == 0 { return 10; }
+    if near(eval_str("asin(1)"), 90.0) == 0 { return 11; }
+    if near(eval_str("10%3"), 1.0) == 0 { return 12; }
+    let bad: f64 = eval_str("1/0");
+    if has_err() == 0 { return 13; }
+    let bad2: f64 = eval_str("sin(");
+    if has_err() == 0 { return 14; }
+    // formatting proof
+    let mut out: String = string_new();
+    let oi: i64 = string_init(&mut out);
+    let f1: i64 = fmt_f64(&mut out, eval_str("1/3"));
+    if string_eq_str(&out, "0.3333333333") == false { return 15; }
+    // history proof
+    if history_test() == 0 { return 16; }
+    // view + script click proof: click "7" button area.
+    // Buttons start after graph; find via tree instead of guessing:
+    // runtime_script click at first button row approx y=430.
+    let mut e2: String = string_new();
+    let e2i: i64 = string_init(&mut e2);
+    let mut r2: String = string_new();
+    let r2i: i64 = string_init(&mut r2);
+    let rb2: bool = string_push_str(&mut r2, "0");
+    let root: El = view(&e2, &r2, lang, 1);
+    let fr: i64 = runtime_frame(&mut rt, &root, 920, 680, 16);
+    let mut tree: String = string_new();
+    let ti: i64 = string_init(&mut tree);
+    let tc: i64 = view_tree(&root, &mut tree);
+    let pr: i64 = print_string(&tree);
+    if tc < 40 { return 17; }
+    let mut cv: Canvas = canvas_new(920, 680);
+    let pa: i64 = runtime_paint(&rt, &root, &cv);
+    let mut ge: String = string_new();
+    let gi: i64 = string_init(&mut ge);
+    let gb: bool = string_push_str(&mut ge, "sin(x)");
+    let plotted: i64 = paint_graph(&cv, &ge);
+    if plotted < 50 { return 18; }
+    let png: i64 = canvas_save_png(&cv, "calculator.png");
+    if png != 1 { return 19; }
+    // action proof without coordinates
+    let act: i64 = apply_action(55, &mut e2, &mut r2);
+    let act2: i64 = apply_action(43, &mut e2, &mut r2);
+    let act3: i64 = apply_action(56, &mut e2, &mut r2);
+    if string_eq_str(&e2, "7+8") == false { return 20; }
+    let eq: i64 = do_equals(&mut e2, &mut r2);
+    if string_eq_str(&r2, "15") == false { return 21; }
+    println("calculator check ok");
+    return 42;
+  }
+  // window mode
+  let mut win: Window = window_open("Pirbaba Calculator", 920, 680);
+  if window_is_open(&win) == false {
+    eprintln("no X11 display; use --eval/--check/--snap headless");
+    return 4;
+  }
+  let mut cv: Canvas = canvas_new(920, 680);
+  let mut polls: i64 = 0;
+  let mut running: i64 = 1;
+  while running == 1 {
+    let mut deg: i64 = 1;
+    unsafe { deg = DEG; }
+    let root: El = view(&expr, &result, lang, deg);
+    let fr: i64 = runtime_frame(&mut rt, &root, 920, 680, 16);
+    let pa: i64 = runtime_paint(&rt, &root, &cv);
+    let plotted: i64 = paint_graph(&cv, &expr);
+    let pres: i64 = window_present(&win, &cv);
+    let mut ev: GuiEvent = GuiEvent { kind: 0, x: 0, y: 0, key: 0, button: 0, w: 0, h: 0 };
+    let got: i64 = window_poll(&mut win, 16, &mut ev);
+    polls = polls + 1;
+    if got == 1 {
+      if ev.kind == GUI_EV_CLOSE { running = 0; }
+      if ev.kind == GUI_EV_MOUSE_DOWN {
+        let action: i64 = runtime_click(&mut rt, &root, ev.x, ev.y);
+        if action == 61 { let eq: i64 = do_equals(&mut expr, &mut result); }
+        if action != 61 { if action != 0 {
+          let ap: i64 = apply_action(action, &mut expr, &mut result);
+        } }
+      }
+      if ev.kind == GUI_EV_KEY {
+        if ev.key == 61 { let eq: i64 = do_equals(&mut expr, &mut result); }
+        if ev.key == 13 { let eq: i64 = do_equals(&mut expr, &mut result); }
+        if ev.key == 27 { running = 0; }
+        if ev.key >= 32 { if ev.key <= 126 { if ev.key != 61 {
+          let ap: i64 = apply_action(ev.key, &mut expr, &mut result);
+        } } }
+      }
+    }
+    if frames >= 0 { if polls >= frames { running = 0; } }
+  }
+  let closed: i64 = window_close(&mut win);
+  if frames >= 0 { return 42; }
+  return 0;
+}
