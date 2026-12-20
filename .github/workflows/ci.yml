@@ -25,6 +25,7 @@ jobs:
       - name: Build pirbaba-calculator
         working-directory: pirbaba-calculator
         run: |
+          ../pirbaba-lang/pirbaba fetch
           ../pirbaba-lang/pirbaba build
           ls -l pirbaba-calculator
       - name: Headless proof (--check must exit 42)

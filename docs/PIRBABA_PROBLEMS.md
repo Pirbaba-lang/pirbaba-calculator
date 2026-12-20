@@ -71,3 +71,13 @@ returned from function calls it does not. `math_floor` (cast inside a
 function on its parameter) works, so the calculator's `%` now
 truncates via `math_floor`/`math_ceil` as a workaround. Sent to the
 Pirbaba creator chat for a compiler fix.
+
+## C5 — path-dependency lock checksum hashes local artifacts (open, minor)
+
+`pirbaba fetch` checksums the whole sibling checkout directory,
+including untracked build artifacts (example binaries, `vendor/`
+copies). A lock generated locally then fails in CI against a clean
+clone of the same commit: "checksum mismatch for gui" (CI run
+50624198246). Workaround: `pirbaba.lock` is gitignored for this
+path-dependency project and CI fetches fresh. Compiler-side fix
+would hash only tracked/package files.

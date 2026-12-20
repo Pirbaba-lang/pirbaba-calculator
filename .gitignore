@@ -8,3 +8,7 @@ vendor/
 calculator-history.db
 calculator.png
 *.db
+
+# path-dependency lock hashes the sibling checkout incl. local
+# artifacts; CI clones pirbaba-gui main fresh, so do not commit it
+pirbaba.lock
