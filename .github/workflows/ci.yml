@@ -27,6 +27,9 @@ jobs:
         working-directory: pirbaba-calculator
         env:
           PIRBABA_REGISTRY: https://pirbaba-lang.github.io/pirbaba-registry
+          # C6: client default trust store rejects the Pages chain;
+          # point it at the runner system CA bundle explicitly.
+          PIRBABA_REGISTRY_CA: /etc/ssl/certs/ca-certificates.crt
         run: |
           ../pirbaba-lang/pirbaba fetch
           ../pirbaba-lang/pirbaba build

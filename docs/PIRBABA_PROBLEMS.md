@@ -84,3 +84,15 @@ clone of the same commit: "checksum mismatch for gui" (CI run
 50624198246). Workaround: `pirbaba.lock` is gitignored for this
 path-dependency project and CI fetches fresh. Compiler-side fix
 would hash only tracked/package files.
+
+## C6 — hosted registry HTTPS fetch fails certificate verification (open)
+
+CI run 50728317485 (2026-12-21): `pirbaba fetch` with
+`PIRBABA_REGISTRY=https://pirbaba-lang.github.io/pirbaba-registry`
+on a GitHub runner (real network, no proxy) fails:
+`error: https certificate verification failed (untrusted CA or wrong
+host; set PIRBABA_REGISTRY_CA for a private CA)`. GitHub Pages serves
+a publicly trusted chain, so the client's default trust store /
+chain verification does not handle it out of the box. Sent to the
+Pirbaba creator chat. CI workaround under test:
+`PIRBABA_REGISTRY_CA=/etc/ssl/certs/ca-certificates.crt`.
