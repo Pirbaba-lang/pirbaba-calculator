@@ -55,14 +55,18 @@ make -C pirbaba-lang compiler        # seed asm -> self-hosted pirbaba
 cd pirbaba-calculator
 export PIRBABA_REGISTRY=https://pirbaba-lang.github.io/pirbaba-registry
 ../pirbaba-lang/pirbaba fetch        # gui 0.14.2 from hosted registry
+# NOTE (C6): client HTTPS cert verification currently fails against
+# GitHub Pages; until fixed, clone Pirbaba-lang/pirbaba-registry and
+# point PIRBABA_REGISTRY at that directory instead.
 ../pirbaba-lang/pirbaba build        # reads pirbaba.toml
 ./pirbaba-calculator --check         # exit 42 = proof ok
 ./pirbaba-calculator --eval "sin(90)"
 ```
 
 CI (`.github/workflows/ci.yml`) does exactly this on every push:
-builds Pirbaba from main, fetches `gui` 0.14.2 from the hosted
-registry over HTTPS, builds the calculator, runs `--check`
+builds Pirbaba from main, fetches `gui` 0.14.2 from a cloned
+registry tree (hosted HTTPS blocked by C6), builds the calculator,
+runs `--check`
 (exit 42), `--eval` assertions, `--backend`, and an Xvfb window run
 (`--frames 5`, exit 42).
 

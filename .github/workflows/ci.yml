@@ -12,26 +12,25 @@ jobs:
           path: pirbaba-calculator
       # SQLite + math std are not in the v0.11.0 release yet, so CI
       # builds the Pirbaba compiler from pirbaba-lang main (seed asm
-      # -> stage1). The gui dependency comes from the hosted registry
-      # (pirbaba.toml: gui = "0.14.2"), fetched over HTTPS below --
-      # this also proves the client's real-network registry fetch.
-      - name: Clone pirbaba-lang
+      # -> stage1). The gui dependency (pirbaba.toml: gui = "0.14.2")
+      # comes from the registry; hosted HTTPS fetch is blocked by C6
+      # (client cert verification fails against GitHub Pages, runs
+      # 50728317485/50728410606), so CI clones the registry repo and
+      # fetches from that identical tree until C6 is fixed.
+      - name: Clone pirbaba-lang and pirbaba-registry
         run: |
           git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-lang.git
+          git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-registry.git
           git -C pirbaba-lang log --oneline -1
+          git -C pirbaba-registry log --oneline -1
       - name: Build Pirbaba compiler from main
         run: |
           make -C pirbaba-lang compiler
           ./pirbaba-lang/pirbaba version || ./pirbaba-lang/pirbaba -V || true
-      - name: Build pirbaba-calculator (gui from hosted registry)
+      - name: Build pirbaba-calculator (gui 0.14.2 from registry)
         working-directory: pirbaba-calculator
-        env:
-          PIRBABA_REGISTRY: https://pirbaba-lang.github.io/pirbaba-registry
-          # C6: client default trust store rejects the Pages chain;
-          # point it at the runner system CA bundle explicitly.
-          PIRBABA_REGISTRY_CA: /etc/ssl/certs/ca-certificates.crt
         run: |
-          ../pirbaba-lang/pirbaba fetch
+          PIRBABA_REGISTRY="$PWD/../pirbaba-registry" ../pirbaba-lang/pirbaba fetch
           ../pirbaba-lang/pirbaba build
           ls -l pirbaba-calculator
       - name: Headless proof (--check must exit 42)

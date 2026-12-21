@@ -94,5 +94,7 @@ on a GitHub runner (real network, no proxy) fails:
 host; set PIRBABA_REGISTRY_CA for a private CA)`. GitHub Pages serves
 a publicly trusted chain, so the client's default trust store /
 chain verification does not handle it out of the box. Sent to the
-Pirbaba creator chat. CI workaround under test:
-`PIRBABA_REGISTRY_CA=/etc/ssl/certs/ca-certificates.crt`.
+Pirbaba creator chat. `PIRBABA_REGISTRY_CA=/etc/ssl/certs/ca-certificates.crt`
+did not fix it (run 50728410606, same error). CI workaround until
+fixed: clone `Pirbaba-lang/pirbaba-registry` and fetch from that
+identical tree via a directory `PIRBABA_REGISTRY`.
