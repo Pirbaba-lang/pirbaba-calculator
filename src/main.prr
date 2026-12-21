@@ -1,13 +1,14 @@
 use std;
 use gui;
 // Pirbaba Calculator: scientific + graphing + SQLite history.
-// Cross-platform intent: same Pirbaba source everywhere; today the
-// window backend is X11 (Linux), headless/CLI modes run anywhere the
-// compiler runs. Windows/macOS/Wayland windows wait on pirbaba-gui
-// backends (docs/PIRBABA_PROBLEMS.md G1) -- not faked here.
+// Cross-platform intent: same Pirbaba source everywhere. The gui
+// 0.14.2 package (hosted registry) provides Wayland + X11 windows on
+// Linux; gui_win32/gui_cocoa are separate packages for Windows/macOS
+// targets. Headless/CLI modes run anywhere the compiler runs.
+// Real-machine Windows/macOS runs are not yet proven (G1).
 //
 // Modes:
-//   pirbaba-calculator                 window (X11)
+//   pirbaba-calculator                 window (Wayland/X11)
 //   pirbaba-calculator --check         headless proof, exit 42
 //   pirbaba-calculator --eval "2+3*4"  print result
 //   pirbaba-calculator --snap out.png  headless render
@@ -22,146 +23,12 @@ static mut DEG: i64 = 1;
 static mut ANS_BITS: i64 = 0;
 static mut X_BITS: i64 = 0;
 
-// ---------- math (std has no math module yet: problem C1) ----------
-fn m_abs(x: f64) -> f64 { if x < 0.0 { return 0.0 - x; } return x; }
-fn m_sqrt(x: f64) -> f64 {
-  if x < 0.0 { unsafe { ERR = 1; } return 0.0; }
-  if x == 0.0 { return 0.0; }
-  let mut g: f64 = x;
-  if g < 1.0 { g = 1.0; }
-  let mut i: i64 = 0;
-  while i < 80 { g = 0.5 * (g + x / g); i = i + 1; }
-  return g;
-}
-fn m_exp(x: f64) -> f64 {
-  let mut k: i64 = 0;
-  let mut r: f64 = x;
-  while r > 0.5 { r = r - 0.6931471805599453; k = k + 1; }
-  while r < 0.0 - 0.5 { r = r + 0.6931471805599453; k = k - 1; }
-  let mut sum: f64 = 1.0;
-  let mut term: f64 = 1.0;
-  let mut i: i64 = 1;
-  while i <= 24 {
-    let den: f64 = cast::<f64>(i);
-    term = term * r / den;
-    sum = sum + term;
-    i = i + 1;
-  }
-  while k > 0 { sum = sum * 2.0; k = k - 1; }
-  while k < 0 { sum = sum / 2.0; k = k + 1; }
-  return sum;
-}
-fn m_ln(x: f64) -> f64 {
-  if x <= 0.0 { unsafe { ERR = 1; } return 0.0; }
-  let mut k: i64 = 0;
-  let mut r: f64 = x;
-  while r > 1.5 { r = r / 2.0; k = k + 1; }
-  while r < 0.75 { r = r * 2.0; k = k - 1; }
-  let t: f64 = (r - 1.0) / (r + 1.0);
-  let t2: f64 = t * t;
-  let mut sum: f64 = 0.0;
-  let mut term: f64 = t;
-  let mut i: i64 = 1;
-  while i <= 41 {
-    let den: f64 = cast::<f64>(i);
-    sum = sum + term / den;
-    term = term * t2;
-    i = i + 2;
-  }
-  let kf: f64 = cast::<f64>(k);
-  return 2.0 * sum + kf * 0.6931471805599453;
-}
-fn m_pow(x: f64, y: f64) -> f64 {
-  if y == 0.0 { return 1.0; }
-  // integer exponent path (negative base allowed)
-  let yi: i64 = cast::<i64>(y);
-  if cast::<f64>(yi) == y {
-    if yi >= 0 - 1000 { if yi <= 1000 {
-      let mut r: f64 = 1.0;
-      let mut n: i64 = yi;
-      let mut b: f64 = x;
-      if n < 0 { b = 1.0 / x; n = 0 - n; }
-      while n > 0 {
-        if n % 2 == 1 { r = r * b; }
-        b = b * b;
-        n = n / 2;
-      }
-      return r;
-    } }
-  }
-  if x < 0.0 { unsafe { ERR = 1; } return 0.0; }
-  if x == 0.0 { return 0.0; }
-  let lx: f64 = m_ln(x);
-  return m_exp(y * lx);
-}
-fn m_reduce(x: f64) -> f64 {
-  let mut r: f64 = x;
-  let two_pi: f64 = 6.283185307179586;
-  while r > 3.141592653589793 { r = r - two_pi; }
-  while r < 0.0 - 3.141592653589793 { r = r + two_pi; }
-  return r;
-}
-fn m_sin(x: f64) -> f64 {
-  let r: f64 = m_reduce(x);
-  let mut sum: f64 = r;
-  let mut term: f64 = r;
-  let mut i: i64 = 1;
-  while i <= 12 {
-    let den: f64 = cast::<f64>((2 * i) * (2 * i + 1));
-    term = 0.0 - term * r * r / den;
-    sum = sum + term;
-    i = i + 1;
-  }
-  return sum;
-}
-fn m_cos(x: f64) -> f64 {
-  let r: f64 = m_reduce(x);
-  let mut sum: f64 = 1.0;
-  let mut term: f64 = 1.0;
-  let mut i: i64 = 1;
-  while i <= 12 {
-    let den: f64 = cast::<f64>((2 * i - 1) * (2 * i));
-    term = 0.0 - term * r * r / den;
-    sum = sum + term;
-    i = i + 1;
-  }
-  return sum;
-}
-fn m_atan(x: f64) -> f64 {
-  if x > 1.0 { let a: f64 = m_atan(1.0 / x); return 1.5707963267948966 - a; }
-  if x < 0.0 - 1.0 { let a: f64 = m_atan(1.0 / x); return 0.0 - 1.5707963267948966 - a; }
-  let sq: f64 = m_sqrt(1.0 + x * x);
-  let t: f64 = x / (1.0 + sq);
-  let t2: f64 = t * t;
-  let mut sum: f64 = 0.0;
-  let mut term: f64 = t;
-  let mut i: i64 = 1;
-  while i <= 31 {
-    let den: f64 = cast::<f64>(i);
-    if (i / 2) % 2 == 0 { sum = sum + term / den; }
-    if (i / 2) % 2 == 1 { sum = sum - term / den; }
-    term = term * t2;
-    i = i + 2;
-  }
-  return 2.0 * sum;
-}
-fn m_asin(x: f64) -> f64 {
-  if x > 1.0 { unsafe { ERR = 1; } return 0.0; }
-  if x < 0.0 - 1.0 { unsafe { ERR = 1; } return 0.0; }
-  if x == 1.0 { return 1.5707963267948966; }
-  if x == 0.0 - 1.0 { return 0.0 - 1.5707963267948966; }
-  let sq: f64 = m_sqrt(1.0 - x * x);
-  return m_atan(x / sq);
-}
-fn m_fact(x: f64) -> f64 {
-  let n: i64 = cast::<i64>(x);
-  if cast::<f64>(n) != x { unsafe { ERR = 1; } return 0.0; }
-  if n < 0 { unsafe { ERR = 1; } return 0.0; }
-  if n > 170 { unsafe { ERR = 1; } return 0.0; }
-  let mut r: f64 = 1.0;
-  let mut i: i64 = 2;
-  while i <= n { let fi: f64 = cast::<f64>(i); r = r * fi; i = i + 1; }
-  return r;
+// ---------- math: Pirbaba std math_* (C1 fixed in pirbaba-lang) ----------
+// std returns NaN on domain error; the calculator surface reports
+// errors via ERR, so wrap domain-sensitive calls with checked().
+fn checked(v: f64) -> f64 {
+  if v != v { unsafe { ERR = 1; } return 0.0; }
+  return v;
 }
 fn to_rad(x: f64) -> f64 {
   let mut d: i64 = 1;
@@ -219,24 +86,24 @@ fn eat_word(s: &String, w: &str) -> i64 {
 }
 decl fn parse_expr(s: &String) -> f64;
 fn apply_fn(name: i64, v: f64) -> f64 {
-  if name == 1 { let rad: f64 = to_rad(v); return m_sin(rad); }
-  if name == 2 { let rad: f64 = to_rad(v); return m_cos(rad); }
+  if name == 1 { let rad: f64 = to_rad(v); return math_sin(rad); }
+  if name == 2 { let rad: f64 = to_rad(v); return math_cos(rad); }
   if name == 3 {
     let rad0: f64 = to_rad(v);
-    let c: f64 = m_cos(rad0);
-    if m_abs(c) < 0.000000000001 { unsafe { ERR = 1; } return 0.0; }
+    let c: f64 = math_cos(rad0);
+    if math_abs(c) < 0.000000000001 { unsafe { ERR = 1; } return 0.0; }
     let rad: f64 = to_rad(v);
-    let sv: f64 = m_sin(rad);
+    let sv: f64 = math_sin(rad);
     return sv / c;
   }
-  if name == 4 { let a: f64 = m_asin(v); return from_rad(a); }
-  if name == 5 { let a: f64 = m_asin(v); return from_rad(1.5707963267948966 - a); }
-  if name == 6 { let a: f64 = m_atan(v); return from_rad(a); }
-  if name == 7 { return m_ln(v); }
-  if name == 8 { let lv: f64 = m_ln(v); return lv / 2.302585092994046; }
-  if name == 9 { return m_exp(v); }
-  if name == 10 { return m_sqrt(v); }
-  if name == 11 { return m_abs(v); }
+  if name == 4 { let a: f64 = checked(math_asin(v)); return from_rad(a); }
+  if name == 5 { let a: f64 = checked(math_asin(v)); return from_rad(1.5707963267948966 - a); }
+  if name == 6 { let a: f64 = math_atan(v); return from_rad(a); }
+  if name == 7 { return checked(math_ln(v)); }
+  if name == 8 { return checked(math_log10(v)); }
+  if name == 9 { return math_exp(v); }
+  if name == 10 { return checked(math_sqrt(v)); }
+  if name == 11 { return math_abs(v); }
   return v;
 }
 fn parse_atom(s: &String) -> f64 {
@@ -332,10 +199,10 @@ fn parse_atom(s: &String) -> f64 {
 decl fn parse_unary_impl(s: &String) -> f64;
 fn parse_power(s: &String) -> f64 {
   let mut v: f64 = parse_atom(s);
-  while eat(s, 33) == 1 { v = m_fact(v); }
+  while eat(s, 33) == 1 { v = checked(math_fact(v)); }
   if eat(s, 94) == 1 {
     let e: f64 = parse_unary_impl(s);
-    return m_pow(v, e);
+    return checked(math_pow(v, e));
   }
   return v;
 }
@@ -356,11 +223,7 @@ fn parse_mul(s: &String) -> f64 {
     } else { if eat(s, 37) == 1 {
       let d: f64 = parse_unary_impl(s);
       if d == 0.0 { unsafe { ERR = 1; } return 0.0; }
-      // trunc via std math_floor/math_ceil: cast::<i64> on a
-      // call-derived f64 does not truncate (problem C4)
-      let ratio: f64 = v / d;
-      let mut q: f64 = math_floor(ratio);
-      if ratio < 0.0 { q = math_ceil(ratio); }
+      let q: f64 = cast::<f64>(cast::<i64>(v / d));
       v = v - q * d;
     } else {
       // implicit multiplication: 2pi, 2(3), 3sin(1)
@@ -736,7 +599,7 @@ fn do_equals(expr: &mut String, result: &mut String) -> i64 {
   return f;
 }
 fn near(a: f64, b: f64) -> i64 {
-  if m_abs(a - b) < 0.000001 { return 1; }
+  if math_abs(a - b) < 0.000001 { return 1; }
   return 0;
 }
 fn arg_string(idx: i64, out: &mut String) -> i64 {
@@ -780,7 +643,7 @@ fn main() -> i64 {
   }
   if mode == 5 {
     print("gui_backend="); println_i64(gui_backend());
-    println("window: X11 today; Wayland/Windows/macOS pending pirbaba-gui");
+    println("window: Wayland + X11 via gui 0.14.2; Windows/macOS via gui_win32/gui_cocoa packages");
     println("headless/CLI: any platform with Pirbaba compiler");
     return 0;
   }
@@ -884,7 +747,7 @@ fn main() -> i64 {
   // window mode
   let mut win: Window = window_open("Pirbaba Calculator", 920, 680);
   if window_is_open(&win) == false {
-    eprintln("no X11 display; use --eval/--check/--snap headless");
+    eprintln("no Wayland/X11 display; use --eval/--check/--snap headless");
     return 4;
   }
   let mut cv: Canvas = canvas_new(920, 680);

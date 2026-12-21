@@ -26,13 +26,14 @@ evaluator. Fixed in pirbaba-lang `4e5ef867` (suite 1445/1445,
 stage2==stage3), unreleased at time of writing. The calculator's
 `--check` near-equality assertions are the regression net.
 
-## G1 — GUI window backend is X11 only
+## G1 — Cross-platform windows: Wayland+X11 landed, real-machine runs open
 
-pirbaba-gui windows run on X11 (Linux) today. Wayland, Windows and
-macOS backends do not exist yet, so the calculator window is
-Linux/X11-only. Headless/CLI modes are platform-independent. The
-cross-platform target stays open until those backends land — not
-faked in the app.
+Update 2026-12-21: gui 0.14.2 (hosted registry) provides Wayland +
+X11 windows on Linux, and `gui_win32`/`gui_cocoa` packages exist for
+Windows/macOS targets (host-stub proof). The calculator now consumes
+`gui = "0.14.2"` from the hosted registry instead of a sibling path
+dependency. Still open: real-machine Windows/macOS/desktop runs of
+the calculator — not proven, not faked.
 
 ## G2 — $XAUTHORITY ignored — FIXED 2026-12-20
 
@@ -46,7 +47,7 @@ tests 40/40, calculator under `xvfb-run -a --frames 5` exits 42,
 and calculator CI runs the window step under `xvfb-run` again as
 the regression net.
 
-## C4 — cast::<i64> does not truncate a call-derived f64 (open)
+## C4 — cast::<i64> does not truncate a call-derived f64 — FIXED 2026-12-20
 
 Found 2026-12-20 when calculator CI went red at `--check` exit 12
 (`10%3` evaluated to 0) after pirbaba-lang `4e5ef867`. Minimal repro
@@ -68,9 +69,11 @@ fn main() -> i64 {
 
 With literal operands the cast truncates correctly; with operands
 returned from function calls it does not. `math_floor` (cast inside a
-function on its parameter) works, so the calculator's `%` now
-truncates via `math_floor`/`math_ceil` as a workaround. Sent to the
-Pirbaba creator chat for a compiler fix.
+function on its parameter) works, so the calculator's `%` temporarily
+truncated via `math_floor`/`math_ceil`. Fixed in pirbaba-lang
+`a902831e` (suite 1459/1459: sticky fdest-done flag cleared after
+each wrapper consumes it); the workaround was removed 2026-12-21 and
+`10%3 = 1` is a CI assertion.
 
 ## C5 — path-dependency lock checksum hashes local artifacts (open, minor)
 

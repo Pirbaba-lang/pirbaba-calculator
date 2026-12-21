@@ -1,8 +1,8 @@
 [package]
 name = "pirbaba-calculator"
-version = "0.1.0"
+version = "0.2.0"
 entry = "src/main.prr"
 output = "pirbaba-calculator"
 
 [dependencies]
-gui = { path = "../pirbaba-gui" }
+gui = "0.14.2"
