@@ -26,6 +26,10 @@ jobs:
         env:
           PIRBABA_REGISTRY: https://pirbaba-lang.github.io/pirbaba-registry
         run: |
+          echo "--- hosted registry diagnostics (C6 retry) ---"
+          curl -fsSL -o /dev/null -w 'index/gui %{http_code} %{size_download}\n' "$PIRBABA_REGISTRY/index/gui" || true
+          pirbaba search gui || true
+          pirbaba info gui || true
           pirbaba fetch
           pirbaba build
           ls -l pirbaba-calculator
