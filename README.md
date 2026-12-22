@@ -44,7 +44,7 @@ anywhere the Pirbaba compiler runs.
 
 ## Build
 
-Needs released Pirbaba **0.13.0** (SQLite + math std and the C6 TLS
+Needs released Pirbaba **0.13.1** (SQLite + math std and the C6 TLS
 trust-store fix are in the release). The `gui = "0.14.2"` dependency
 is fetched from the hosted registry over HTTPS:
 
@@ -60,9 +60,9 @@ pirbaba build        # reads pirbaba.toml
 ```
 
 CI (`.github/workflows/ci.yml`) does this on every push, pinned to
-Pirbaba 0.13.0: installs the release, fetches `gui` from a cloned
-registry tree (hosted package fetch still fails, problem C7;
-hosted search/info over HTTPS work since the C6 fix in 0.13.0),
+Pirbaba 0.13.1: installs the release, fetches `gui` from a cloned
+registry tree (hosted package fetch still fails on 0.13.1,
+problem C7; hosted search/info over HTTPS work since the C6 fix),
 builds the calculator, runs `--check` (exit 42), `--eval`
 assertions, `--backend`, and an Xvfb window run (`--frames 5`,
 exit 42).

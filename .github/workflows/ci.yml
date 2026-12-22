@@ -11,23 +11,22 @@ jobs:
         with:
           path: pirbaba-calculator
       # Re-pinned to released Pirbaba 0.13.1 (2026-12-22, user
-      # order "Sob chalao"): C8 segfault fixed in 0.13.1, and the
-      # gui dependency is fetched from the hosted registry over
-      # HTTPS -- this run is the C7 retest (0.13.0 hosted fetch
-      # failed generic unreachable/checksum, runs 51040698009/
-      # 51041048121; search/info already worked).
+      # order "Sob chalao"): C8 segfault fixed in 0.13.1. C7 hosted
+      # gui fetch retested on 0.13.1 and still fails generic
+      # unreachable/checksum (run 51078336186), so CI fetches from
+      # a cloned registry tree until C7 is fixed.
       - name: Install released Pirbaba 0.13.1
         run: |
           curl -fsSL https://raw.githubusercontent.com/Pirbaba-lang/pirbaba-lang/v0.13.1/install.sh | PIRBABA_VERSION=0.13.1 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/pirbaba" version
           "$HOME/.local/bin/pirbaba" version | grep -q "0.13.1"
-      - name: Build pirbaba-calculator (gui from hosted registry)
+      - name: Clone pirbaba-registry (C7 workaround)
+        run: git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-registry.git
+      - name: Build pirbaba-calculator (gui from registry)
         working-directory: pirbaba-calculator
-        env:
-          PIRBABA_REGISTRY: https://pirbaba-lang.github.io/pirbaba-registry
         run: |
-          pirbaba fetch
+          PIRBABA_REGISTRY="$PWD/../pirbaba-registry" pirbaba fetch
           pirbaba build
           ls -l pirbaba-calculator
       - name: Headless proof (--check must exit 42)
