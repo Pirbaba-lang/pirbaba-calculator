@@ -113,3 +113,19 @@ all 200. Suspect the large-file TLS download path or the tree
 checksum over downloaded files; the generic error does not say
 which. Sent to the Pirbaba creator chat. CI workaround: fetch from
 a cloned registry tree; compiler re-pin to 0.13.0 stays.
+
+## C8 — 0.13.0-compiled calculator segfaults in view/tree path (open)
+
+Calculator CI run 51041209263 (2026-12-22, released Pirbaba 0.13.0,
+gui 0.14.3 from cloned registry): fetch+build succeed, then
+`--check` segfaults (exit 139). Reproduced locally with the
+released 0.13.0 install: every `--eval` assertion passes
+(2^10, sin(90), sqrt(144), log(1000), ln(e), 5!, 2pi, asin(1),
+10%3, 1/3 formatting), but `--tree` and `--snap` segfault with no
+output -- the `view()` + `runtime_frame()` + `view_tree()` path.
+The same calculator+gui built with pirbaba-lang main on 2026-12-21
+(pre-0.13) passed `--check` exit 42 locally and in CI run
+50728496610, so this is a 0.13.0 compiler (or gui-under-0.13)
+regression, not a calculator change. Sent to the Pirbaba creator
+chat. CI stays pinned to 0.13.0 and red at `--check` as the
+regression proof until fixed.
