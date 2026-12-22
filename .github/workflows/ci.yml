@@ -11,26 +11,23 @@ jobs:
         with:
           path: pirbaba-calculator
       # Re-pinned to released Pirbaba 0.13.0 (2026-12-22): sqlite +
-      # math std are in the release now, and the C6 TLS trust-store
-      # fix is in 0.13.0, so the gui dependency is fetched from the
-      # hosted registry over HTTPS with no CA workaround -- this run
-      # is the C6 regression proof.
+      # math std are in the release now. C6 cert verification is
+      # fixed in 0.13.0 (hosted search/info over HTTPS proven in run
+      # 51041048121), but hosted package fetch still fails (C7:
+      # generic unreachable/checksum error downloading gui), so CI
+      # fetches from a cloned registry tree until C7 is fixed.
       - name: Install released Pirbaba 0.13.0
         run: |
           curl -fsSL https://raw.githubusercontent.com/Pirbaba-lang/pirbaba-lang/v0.13.0/install.sh | PIRBABA_VERSION=0.13.0 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/pirbaba" version
           "$HOME/.local/bin/pirbaba" version | grep -q "0.13.0"
-      - name: Build pirbaba-calculator (gui from hosted registry)
+      - name: Clone pirbaba-registry (C7 workaround)
+        run: git clone --depth 1 https://github.com/Pirbaba-lang/pirbaba-registry.git
+      - name: Build pirbaba-calculator (gui from registry)
         working-directory: pirbaba-calculator
-        env:
-          PIRBABA_REGISTRY: https://pirbaba-lang.github.io/pirbaba-registry
         run: |
-          echo "--- hosted registry diagnostics (C6 retry) ---"
-          curl -fsSL -o /dev/null -w 'index/gui %{http_code} %{size_download}\n' "$PIRBABA_REGISTRY/index/gui" || true
-          pirbaba search gui || true
-          pirbaba info gui || true
-          pirbaba fetch
+          PIRBABA_REGISTRY="$PWD/../pirbaba-registry" pirbaba fetch
           pirbaba build
           ls -l pirbaba-calculator
       - name: Headless proof (--check must exit 42)

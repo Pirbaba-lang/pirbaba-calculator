@@ -85,7 +85,7 @@ clone of the same commit: "checksum mismatch for gui" (CI run
 path-dependency project and CI fetches fresh. Compiler-side fix
 would hash only tracked/package files.
 
-## C6 — hosted registry HTTPS fetch fails certificate verification (open)
+## C6 — hosted registry HTTPS fetch fails certificate verification — FIXED in 0.13.0
 
 CI run 50728317485 (2026-12-21): `pirbaba fetch` with
 `PIRBABA_REGISTRY=https://pirbaba-lang.github.io/pirbaba-registry`
@@ -98,3 +98,18 @@ Pirbaba creator chat. `PIRBABA_REGISTRY_CA=/etc/ssl/certs/ca-certificates.crt`
 did not fix it (run 50728410606, same error). CI workaround until
 fixed: clone `Pirbaba-lang/pirbaba-registry` and fetch from that
 identical tree via a directory `PIRBABA_REGISTRY`.
+
+## C7 — hosted registry package fetch fails after C6 fix (open)
+
+Retry on released Pirbaba 0.13.0, calculator CI runs 51040698009 and
+51041048121 (2026-12-22): the certificate error is gone and hosted
+`pirbaba search gui` / `pirbaba info gui` over HTTPS succeed (index
+fetch proven), but `pirbaba fetch` of the gui package still fails
+fast with the generic `error: fetch failed for gui (registry
+unreachable or checksum mismatch)`. Endpoints verified by curl:
+`index/gui`, `packages/gui/0.14.3/meta`, `.../files` (79-byte list)
+and `.../files/src/lib.prr` (584,453 bytes, Content-Length present)
+all 200. Suspect the large-file TLS download path or the tree
+checksum over downloaded files; the generic error does not say
+which. Sent to the Pirbaba creator chat. CI workaround: fetch from
+a cloned registry tree; compiler re-pin to 0.13.0 stays.

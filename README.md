@@ -59,11 +59,13 @@ pirbaba build        # reads pirbaba.toml
 ./pirbaba-calculator --eval "sin(90)"
 ```
 
-CI (`.github/workflows/ci.yml`) does exactly this on every push,
-pinned to Pirbaba 0.13.0: installs the release, fetches `gui` from
-the hosted registry over HTTPS (no CA workaround), builds the
-calculator, runs `--check` (exit 42), `--eval` assertions,
-`--backend`, and an Xvfb window run (`--frames 5`, exit 42).
+CI (`.github/workflows/ci.yml`) does this on every push, pinned to
+Pirbaba 0.13.0: installs the release, fetches `gui` from a cloned
+registry tree (hosted package fetch still fails, problem C7;
+hosted search/info over HTTPS work since the C6 fix in 0.13.0),
+builds the calculator, runs `--check` (exit 42), `--eval`
+assertions, `--backend`, and an Xvfb window run (`--frames 5`,
+exit 42).
 
 ## License
 
