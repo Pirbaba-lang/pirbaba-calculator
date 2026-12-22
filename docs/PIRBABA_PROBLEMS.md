@@ -114,7 +114,7 @@ checksum over downloaded files; the generic error does not say
 which. Sent to the Pirbaba creator chat. CI workaround: fetch from
 a cloned registry tree; compiler re-pin to 0.13.0 stays.
 
-## C8 — 0.13.0-compiled calculator segfaults in view/tree path (open)
+## C8 — 0.13.0-compiled calculator segfaults in view/tree path — FIXED on main, pending release
 
 Calculator CI run 51041209263 (2026-12-22, released Pirbaba 0.13.0,
 gui 0.14.3 from cloned registry): fetch+build succeed, then
@@ -129,3 +129,17 @@ The same calculator+gui built with pirbaba-lang main on 2026-12-21
 regression, not a calculator change. Sent to the Pirbaba creator
 chat. CI stays pinned to 0.13.0 and red at `--check` as the
 regression proof until fixed.
+
+Fixed on pirbaba-lang main `0f8d1cf2` (2026-12-22, creator report):
+idir arg records g420-425 collided with field-parse scratch g425;
+a 3-arg inline call with field arg1 / bare-var arg3 zeroed arg3
+(gui_set children pointer), exposed by the CL48 demotion. Records
+moved to g700-705; regression trilingual exit 42 on both
+compilers, stage2==stage3, calculator `--check` 139 -> 42 with the
+fixed compiler in scratch. Released 0.13.0 still has the bug;
+calculator CI re-pins when 0.13.1 (SY1+C8 candidate) releases.
+C7 note: fetch/checksum logic proven good locally (full gui HTTP
+fetch ok); hosted failure suspect is slow AEAD decrypt + 10s recv
+timeout on the 584K file and/or the same C8 miscompile inside the
+shipped 0.13.0 binary -- retest hosted fetch after 0.13.1 before
+deeper TLS work.
